@@ -1,0 +1,14 @@
+{
+    "servers": {
+        "test_server": {
+            "transport": "stdio",
+            "command": "python",
+            "args": ["tests/test_server.py"]
+        },
+        "test_http_server": {
+            "transport": "http",
+            "url": "http://127.0.0.1:8000/mcp",
+            "headers": {}
+        }
+    }
+}
