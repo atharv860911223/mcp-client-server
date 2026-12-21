@@ -10,6 +10,8 @@ from .tool_executor import ToolExecutor
 from .prompt_manager import PromptManager
 from .resource_manager import ResourceManager
 from .connection_models import ConnectionState, HealthStatus
+from .health_monitor import HealthMonitor
+from .recovery_manager import RecoveryManager
 
 logger = logging.getLogger(__name__)
 
@@ -22,7 +24,8 @@ class MCPCLI:
         discovery_manager: DiscoveryManager,
         tool_executor: ToolExecutor,
         prompt_manager: PromptManager,
-        resource_manager: ResourceManager
+        resource_manager: ResourceManager,
+        recovery_manager: RecoveryManager
     ):
         self.connection_manager = connection_manager
         self.discovery_manager = discovery_manager
@@ -30,6 +33,11 @@ class MCPCLI:
         self.resource_manager = resource_manager
         self.prompt_manager = prompt_manager
         self._progress_line_open = False
+        self.recovery_manager = recovery_manager
+        self.health_monitor = HealthMonitor(
+            connection_manager=self.connection_manager,
+            recovery_manager=self.recovery_manager
+        )
 
     async def handle_command(self, command: str):
         """Parse and execute CLI commands."""
@@ -178,11 +186,66 @@ class MCPCLI:
                 )
             
             await self.reconnect(server_name=args[0])
+        
+        elif action == "monitor":
+            if len(args) != 1:
+                raise ValueError(
+                    "Usage: monitor start/stop/status."
+                )
+            await self.monitor_control(action=args[0])
 
         else:
             print(f"Unknown command: {action}")
             print("Type 'help' to see available commands.")
 
+
+    async def monitor_control(self, action: str):
+        if action == "start":
+            if self.health_monitor.is_running:
+                print("Health Monitoring is already running.")
+                return
+
+            self.health_monitor.start()
+            print("Health Monitoring: STARTED")
+        elif action == "stop":
+            if not self.health_monitor.is_running:
+                print("Health Monitoring is not running.")
+                return
+
+            await self.health_monitor.stop()
+            print("Health Monitoring: STOPPED")
+        elif action == "status":
+            status = (
+                "RUNNING" 
+                if self.health_monitor.is_running
+                else "STOPPED"
+            )
+
+            print("\nHealth Monitor Status")
+            print(f"Monitoring: {status}")
+            print(
+                f"Check interval: "
+                f"{self.health_monitor.interval_seconds} seconds"
+            )
+            print(
+                f"Check timeout: "
+                f"{self.health_monitor.timeout_seconds} seconds"
+            )
+            print(
+                f"Failure threshold: "
+                f"{self.health_monitor.failure_threshold}"
+            )
+            connected_servers = [
+                name
+                for name, record
+                in self.connection_manager.connections.items()
+                if record.state == ConnectionState.CONNECTED
+            ]
+
+            print(f"Connected servers: {len(connected_servers)}")
+
+        else: 
+            print("Monitor has no command {action}")
 
     async def run(self):
         """Start the interactive CLI."""
@@ -211,12 +274,8 @@ class MCPCLI:
             print("\nShutting down MCP Client...")
 
         finally:
-            try:
-                await self.connection_manager.disconnect_all()
-                print("All server connections closed.")
-
-            except Exception:
-                logger.exception("Failed to close all MCP connections")
+           
+            await self.shutdown()
     
     @staticmethod
     def _format_duration(total_seconds: int) -> str:
@@ -622,4 +681,31 @@ class MCPCLI:
 
         for command, description in commands.items():
             print(f"{command:<30} {description}")
-    
+            
+    async def shutdown(self):
+
+        logger.info("Starting MCP client shutdown")
+
+        errors = []
+
+        try:
+            await self.health_monitor.stop()
+
+        except Exception as exc:
+            errors.append(exc)
+            logger.exception("Failed to stop health monitor")
+
+        try:
+            await self.connection_manager.disconnect_all()
+
+        except Exception as exc:
+            errors.append(exc)
+            logger.exception("Failed to disconnect MCP servers")
+
+        if errors:
+            raise ExceptionGroup(
+                "MCP client shutdown encountered errors.",
+                errors
+            )
+
+        logger.info("MCP client shutdown completed")
