@@ -8,7 +8,7 @@ from fastmcp.exceptions import ToolError
 from fastmcp.dependencies import CurrentContext
 from fastmcp.server.context import Context
 
-from mcp_server.schemas.workspace import WorkspaceListing, WorkspaceBatchListing
+from mcp_server.schemas.workspace import WorkspaceListing, WorkspaceBatchListing, WorkspaceFileContent, WorkspaceFileMetadata
 from mcp_server.dependencies import WorkspaceServiceDep
 
 from mcp_server.services.exceptions import WorkspaceError
@@ -130,4 +130,46 @@ async def inspect_workspace_directories(
         requested_count=total,
         completed_count=len(listings)
     )
+
+async def read_workspace_file(
+    workspace: WorkspaceServiceDep,
+    relative_path: Annotated[
+        str,
+        Field(
+            description="File path relative to the configured workspace.",
+            min_length=1,
+            max_length=512
+        )
+    ] = "."
+
+) -> WorkspaceFileContent:
+    try:
+        return await asyncio.to_thread(
+                workspace.read_workspace_file,
+                relative_path
+            )
+    
+    except WorkspaceError as exc:
+        raise ToolError(str(exc)) from exc
+
+    except Exception:
+        logger.exception("Unexpected workspace tool failure")
+        raise
+
+async def get_workspace_file_metadata(
+    relative_path: str,
+    workspace: WorkspaceServiceDep
+) -> WorkspaceFileMetadata:
+    try:
+        return await asyncio.to_thread(
+                workspace.get_workspace_file_metadata,
+                relative_path
+            )
+    
+    except WorkspaceError as exc:
+        raise ToolError(str(exc)) from exc
+
+    except Exception:
+        logger.exception("Unexpected workspace tool failure")
+        raise
 

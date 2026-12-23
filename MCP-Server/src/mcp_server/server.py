@@ -4,12 +4,15 @@ from mcp.types import ToolAnnotations
 
 from mcp_server.tools.workspace_tools import (
     list_workspace_directory,
-    inspect_workspace_directories
+    inspect_workspace_directories,
+    read_workspace_file,
+    get_workspace_file_metadata
 )
 from mcp_server.middleware.tool_execution_logging import ToolExecutionLoggingMiddleware
 from mcp_server.middleware.request_logging import RequestLoggingMiddleware
 from mcp_server.middleware.request_logging import RequestLoggingMiddleware
-from mcp_server.resources.workspace_resources import get_workspace_overview
+from mcp_server.resources.workspace_resources import get_workspace_overview, get_workspace_directory
+from mcp_server.prompts.workspace_prompts import summarize_workspace_directory
 
 mcp = FastMCP(
     name="Developer Workspace Server",
@@ -44,6 +47,26 @@ mcp.tool(
     timeout=30
 )(inspect_workspace_directories)
 
+mcp.tool(
+    annotations=ToolAnnotations(
+        title="Read Workspace Files",
+        readOnlyHint=True,
+        idempotentHint=True,
+        openWorldHint=False
+    ),
+    timeout=30
+)(read_workspace_file)
+
+mcp.tool(
+    annotations=ToolAnnotations(
+        title="Get Workspace File Metadata",
+        readOnlyHint=True,
+        idempotentHint=True,
+        openWorldHint=False
+    ),
+    timeout=10
+)(get_workspace_file_metadata)
+
 mcp.resource(
     uri="workspace://overview",
     name="workspace_overview",
@@ -51,6 +74,17 @@ mcp.resource(
     mime_type="application/json"
 )(get_workspace_overview)
 
+mcp.resource(
+    uri="workspace://directory/{relative_path*}",
+    name="workspace_directory",
+    description="Returns the entries of a directory within the configured workspace.",
+    mime_type="application/json"
+)(get_workspace_directory)
+
+mcp.prompt(
+    name="summarize_workspace_directory",
+    description="Creates a prompt for analyzing a workspace directory listing."
+)(summarize_workspace_directory)
 
 if __name__ == "__main__":
     import logging

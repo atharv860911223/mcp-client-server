@@ -37,6 +37,13 @@ class WorkspacePathNotDirectory(WorkspaceError):
             f"Workspace path '{relative_path}' is not a directory."
         )
 
+class WorkspacePathNotFile(WorkspaceError):
+
+    def __init__(self, relative_path: str):
+        self.relative_path = relative_path
+
+        super().__init__(f"Workspace path '{relative_path}' is not a file.")
+
 
 class WorkspaceInvalidPath(WorkspaceError):
 
@@ -44,3 +51,30 @@ class WorkspaceInvalidPath(WorkspaceError):
         self.reason = reason
 
         super().__init__(reason)
+
+class WorkspaceUnsupportedFileType(WorkspaceError):
+    def __init__(self, relative_path: str):
+        self.relative_path = relative_path
+
+        super().__init__("Workspace path '{relative_path}' dosen't follow UTF-8 encodding.")
+
+class WorkspaceInvalidFileEncoding(WorkspaceError):
+    def __init__(self, relative_path: str):
+        self.relative_path = relative_path
+
+        super().__init__("Workspace path '{relative_path}' has invalid encodding.")
+    
+class WorkspaceInvalidReadLimit(WorkspaceError):
+    def __init__(self, max_bytes: str):
+        self.max_bytes = max_bytes
+
+        super().__init__("The valid read limit must be less that '{max_bytes}' and positive")
+
+class WorkspaceFileTooLarge(WorkspaceError):
+    def __init__(self, relative_path: str, file_size: str, max_bytes: str):
+        
+        self.relative_path = relative_path
+        self.file_size = file_size
+        self.max_bytes = max_bytes
+
+        super().__init__("Workspace file path '{relative_path}' has file size: '{file_size}' larger than the max bytes: {max_bytes}")
