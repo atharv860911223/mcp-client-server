@@ -48,3 +48,19 @@ class WorkspaceSearchResult(BaseModel):
     match_count: int
     truncated: bool
     matches: list[WorkspaceSearchMatch]
+
+class WorkspaceContentMatch(BaseModel):
+    relative_path: str
+    line_number: int
+    snippet: str
+    snippet_truncated: bool = False
+
+class WorkspaceContentSearchResult(BaseModel):
+    query: str
+    match_count: int
+    files_scanned: int
+    files_skipped: int
+    bytes_scanned: int
+    results_truncated: bool
+    scan_complete: bool
+    matches: list[WorkspaceContentMatch]

@@ -1,11 +1,12 @@
 from pathlib import Path
 from datetime import datetime, timezone
 import os
+import stat
 
 from mcp_server.settings import WORKSPACE_ROOT
 from mcp_server.schemas.workspace import (
-    WorkspaceEntry, WorkspaceListing, WorkspaceFileContent, 
-    WorkspaceFileMetadata, WorkspaceSearchResult, WorkspaceSearchMatch
+    WorkspaceEntry, WorkspaceListing, WorkspaceFileContent, WorkspaceFileMetadata, 
+    WorkspaceSearchResult, WorkspaceSearchMatch, WorkspaceContentMatch, WorkspaceContentSearchResult
 )
 from mcp_server.services.exceptions import (
     WorkspaceError, WorkspaceAccessDenied, WorkspacePathNotFound, WorkspacePathNotDirectory,
@@ -15,9 +16,11 @@ from mcp_server.services.exceptions import (
 )
 DEFAULT_MAX_READ_BYTES = 64 * 1024
 MAX_READ_BYTES = 1024 * 1024
-
+MAX_FILE_BYTES = 1024 * 1024 
+MAX_TOTAL_SCAN_BYTES = 50 * 1024 * 1024 
 DEFAULT_MAX_SEARCH_RESULTS = 100
 MAX_SEARCH_RESULTS = 500
+MAX_SNIPPET_LENGTH = 300
 IGNORED_NAMES = {
     "node_modules",
     "__pycache__",
@@ -287,5 +290,193 @@ class WorkspaceService:
             query=query,
             match_count=len(matches),
             truncated=truncated,
+            matches=matches
+        )
+
+    def search_workspace_file_contents(
+        self,
+        query: str,
+        max_results: int = 100,
+        case_sensitive: bool = False
+    ) -> WorkspaceContentSearchResult:
+
+        if not isinstance(query, str) or not query.strip():
+            raise WorkspaceInvalidSearchQuery()
+
+        if (
+            isinstance(max_results, bool)
+            or not isinstance(max_results, int)
+            or max_results <= 0
+            or max_results > MAX_SEARCH_RESULTS
+        ):
+            raise WorkspaceInvalidSearchLimit(
+                max_results,
+                MAX_SEARCH_RESULTS
+            )
+
+        if not isinstance(case_sensitive, bool):
+            raise ValueError("case_sensitive must be a boolean.")
+
+        search_query = query if case_sensitive else query.casefold()
+
+        matches = []
+        files_scanned = 0
+        files_skipped = 0
+        bytes_scanned = 0
+
+        scan_complete = True
+        budget_exhausted = False
+
+        def handle_walk_error(error: OSError) -> None:
+            nonlocal scan_complete
+            scan_complete = False
+
+        for current_root, dirnames, filenames in os.walk(
+            self.workspace_root,
+            topdown=True,
+            followlinks=False,
+            onerror=handle_walk_error
+        ):
+
+            dirnames[:] = sorted(
+                dirname
+                for dirname in dirnames
+                if not dirname.startswith(".")
+                and not (Path(current_root) / dirname).is_symlink()
+            )
+
+            filenames.sort()
+
+            for filename in filenames:
+
+                if filename.startswith("."):
+                    continue
+
+                file_path = Path(current_root) / filename
+
+                try:
+                    path_stat = file_path.lstat()
+
+                except OSError:
+                    files_skipped += 1
+                    scan_complete = False
+                    continue
+
+                if (
+                    stat.S_ISLNK(path_stat.st_mode)
+                    or not stat.S_ISREG(path_stat.st_mode)
+                ):
+                    continue
+
+                if path_stat.st_size > MAX_FILE_BYTES:
+                    files_skipped += 1
+                    scan_complete = False
+                    continue
+
+                remaining_budget = MAX_TOTAL_SCAN_BYTES - bytes_scanned
+
+                if remaining_budget <= 0:
+                    scan_complete = False
+                    budget_exhausted = True
+                    break
+
+                if path_stat.st_size > remaining_budget:
+                    files_skipped += 1
+                    scan_complete = False
+                    continue
+                try:
+                    with file_path.open("rb") as file:
+
+                        opened_stat = os.fstat(file.fileno())
+
+                        
+                        if (
+                            opened_stat.st_dev != path_stat.st_dev
+                            or opened_stat.st_ino != path_stat.st_ino
+                            or not stat.S_ISREG(opened_stat.st_mode)
+                        ):
+                            raise OSError("File changed during inspection.")
+
+                        raw_content = file.read(path_stat.st_size)
+                        final_stat = os.fstat(file.fileno())
+
+                except OSError:
+                    files_skipped += 1
+                    scan_complete = False
+                    continue
+
+                bytes_scanned += len(raw_content)
+
+                if (
+                    len(raw_content) != path_stat.st_size
+                    or final_stat.st_size != path_stat.st_size
+                    or final_stat.st_mtime_ns != path_stat.st_mtime_ns
+                ):
+                    files_skipped += 1
+                    scan_complete = False
+                    continue
+
+                if b"\x00" in raw_content:
+                    files_skipped += 1
+                    scan_complete = False
+                    continue
+
+                try:
+                    content = raw_content.decode("utf-8")
+
+                except UnicodeDecodeError:
+                    files_skipped += 1
+                    scan_complete = False
+                    continue
+
+                files_scanned += 1
+
+                relative_path = file_path.relative_to(
+                    self.workspace_root
+                ).as_posix()
+
+                for line_number, line in enumerate(
+                    content.splitlines(),
+                    start=1
+                ):
+
+                    line_to_check = (
+                        line if case_sensitive else line.casefold()
+                    )
+
+                    if search_query not in line_to_check:
+                        continue
+
+                    # Return the beginning of the original line
+                    snippet_truncated = len(line) > MAX_SNIPPET_LENGTH
+                    snippet = line[:MAX_SNIPPET_LENGTH]
+
+                    # Store at most max_results + 1 matches
+                    if len(matches) < max_results + 1:
+
+                        matches.append(
+                            WorkspaceContentMatch(
+                                relative_path=relative_path,
+                                line_number=line_number,
+                                snippet=snippet,
+                                snippet_truncated=snippet_truncated
+                            )
+                        )
+
+            if budget_exhausted:
+                break
+
+        # 11. Construct final response
+        results_truncated = len(matches) > max_results
+        matches = matches[:max_results]
+
+        return WorkspaceContentSearchResult(
+            query=query,
+            match_count=len(matches),
+            files_scanned=files_scanned,
+            files_skipped=files_skipped,
+            bytes_scanned=bytes_scanned,
+            results_truncated=results_truncated,
+            scan_complete=scan_complete,
             matches=matches
         )

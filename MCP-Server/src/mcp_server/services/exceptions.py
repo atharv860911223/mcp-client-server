@@ -80,19 +80,12 @@ class WorkspaceFileTooLarge(WorkspaceError):
         super().__init__("Workspace file path '{relative_path}' has file size: '{file_size}' larger than the max bytes: {max_bytes}")
 
 class WorkspaceInvalidSearchQuery(WorkspaceError):
-    def __init__(
-        self,
-        reason: str = "Search query must be a non-empty string."
-    ):
+    def __init__(self, reason: str = "Search query must be a non-empty string."):
         self.reason = reason
         super().__init__(reason)
 
 class WorkspaceInvalidSearchLimit(WorkspaceError):
-    def __init__(
-        self,
-        requested_limit: object,
-        maximum: int
-    ):
+    def __init__(self, requested_limit: object, maximum: int):
         self.requested_limit = requested_limit
         self.maximum = maximum
 
