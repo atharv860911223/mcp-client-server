@@ -35,3 +35,16 @@ class WorkspaceFileMetadata(BaseModel):
     extension: str | None
     size_bytes: int
     modified_at: datetime
+
+class WorkspaceSearchMatch(BaseModel):
+    relative_path: str
+    name: str
+    extension: str | None
+    size_bytes: int
+    modified_at: datetime
+
+class WorkspaceSearchResult(BaseModel):
+    query: str
+    match_count: int
+    truncated: bool
+    matches: list[WorkspaceSearchMatch]

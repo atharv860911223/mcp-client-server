@@ -1,23 +1,23 @@
 from pathlib import Path
 from datetime import datetime, timezone
+import os
 
 from mcp_server.settings import WORKSPACE_ROOT
 from mcp_server.schemas.workspace import (
-    WorkspaceEntry,
-    WorkspaceListing,
-    WorkspaceFileContent, WorkspaceFileMetadata
+    WorkspaceEntry, WorkspaceListing, WorkspaceFileContent, 
+    WorkspaceFileMetadata, WorkspaceSearchResult, WorkspaceSearchMatch
 )
 from mcp_server.services.exceptions import (
-    WorkspaceError,
-    WorkspaceAccessDenied,
-    WorkspacePathNotFound,
-    WorkspacePathNotDirectory,
+    WorkspaceError, WorkspaceAccessDenied, WorkspacePathNotFound, WorkspacePathNotDirectory,
     WorkspaceInvalidPath, WorkspaceFileTooLarge, WorkspaceInvalidReadLimit,
-    WorkspacePathNotFile, WorkspaceInvalidFileEncoding, WorkspaceUnsupportedFileType
+    WorkspacePathNotFile, WorkspaceInvalidFileEncoding, WorkspaceUnsupportedFileType,
+    WorkspaceInvalidSearchQuery, WorkspaceInvalidSearchLimit
 )
 DEFAULT_MAX_READ_BYTES = 64 * 1024
 MAX_READ_BYTES = 1024 * 1024
 
+DEFAULT_MAX_SEARCH_RESULTS = 100
+MAX_SEARCH_RESULTS = 500
 IGNORED_NAMES = {
     "node_modules",
     "__pycache__",
@@ -207,4 +207,85 @@ class WorkspaceService:
             extension= extension,
             size_bytes = size,
             modified_at = last_mod
+        )
+    
+    def search_workspace_files(
+        self,
+        query: str,
+        max_results: int = DEFAULT_MAX_SEARCH_RESULTS,
+        case_sensitive: bool = False
+    ) -> WorkspaceSearchResult:
+        
+        if not isinstance(query, str) or not query.strip():
+            raise WorkspaceInvalidSearchQuery()
+
+        if (
+            isinstance(max_results, bool)
+            or not isinstance(max_results, int)
+            or max_results <= 0
+            or max_results > MAX_SEARCH_RESULTS
+        ):
+            raise WorkspaceInvalidSearchLimit(
+                max_results,
+                MAX_SEARCH_RESULTS
+            )
+
+        matches = []
+    
+        for current_root, dirnames, filenames in os.walk(
+            self.workspace_root,
+            topdown=True,
+            followlinks=False
+        ):
+            dirnames[:] = sorted(
+                dirname
+                for dirname in dirnames
+                if not dirname.startswith(".")
+                and not (Path(current_root) / dirname).is_symlink()
+            )
+            for filename in filenames:
+                if filename.startswith("."):
+                    continue
+
+                file_path = Path(current_root) / filename
+
+                if file_path.is_symlink() or not file_path.is_file():
+                    continue
+                
+                search_query = query if case_sensitive else query.casefold()
+                filename_to_check = filename if case_sensitive else filename.casefold()
+
+                if search_query not in filename_to_check:
+                    continue
+                stat_result = file_path.stat()
+
+                relative_path = file_path.relative_to(
+                    self.workspace_root
+                ).as_posix()
+
+                extension = file_path.suffix or None
+
+                modified_at = datetime.fromtimestamp(
+                    stat_result.st_mtime,
+                    tz=timezone.utc
+                )
+                
+                matches.append(
+                    WorkspaceSearchMatch(
+                        relative_path=relative_path,
+                        name=file_path.name,
+                        extension=extension,
+                        size_bytes=stat_result.st_size,
+                        modified_at=modified_at
+                    )
+                )
+                
+        truncated = len(matches) > max_results
+        matches = matches[:max_results]
+        
+        return WorkspaceSearchResult(
+            query=query,
+            match_count=len(matches),
+            truncated=truncated,
+            matches=matches
         )

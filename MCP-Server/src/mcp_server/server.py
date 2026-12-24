@@ -6,7 +6,8 @@ from mcp_server.tools.workspace_tools import (
     list_workspace_directory,
     inspect_workspace_directories,
     read_workspace_file,
-    get_workspace_file_metadata
+    get_workspace_file_metadata,
+    search_workspace_files
 )
 from mcp_server.middleware.tool_execution_logging import ToolExecutionLoggingMiddleware
 from mcp_server.middleware.request_logging import RequestLoggingMiddleware
@@ -56,6 +57,16 @@ mcp.tool(
     ),
     timeout=30
 )(read_workspace_file)
+
+mcp.tool(
+    annotations=ToolAnnotations(
+        title="Search file in the workspace",
+        readOnlyHint=True,
+        idempotentHint=True,
+        openWorldHint=False
+    ),
+    timeout=10
+)(search_workspace_files)
 
 mcp.tool(
     annotations=ToolAnnotations(
