@@ -14,6 +14,8 @@ from mcp_server.services.exceptions import (
     WorkspacePathNotFile, WorkspaceInvalidFileEncoding, WorkspaceUnsupportedFileType,
     WorkspaceInvalidSearchQuery, WorkspaceInvalidSearchLimit
 )
+from mcp_server.security.permissions import WorkspacePolicy, WorkspacePermission
+
 DEFAULT_MAX_READ_BYTES = 64 * 1024
 MAX_READ_BYTES = 1024 * 1024
 MAX_FILE_BYTES = 1024 * 1024 
@@ -30,8 +32,9 @@ IGNORED_NAMES = {
 
 class WorkspaceService:
 
-    def __init__(self, workspace_root: Path):
+    def __init__(self, workspace_root: Path, policy: WorkspacePolicy):
         self.workspace_root = Path(workspace_root).expanduser().resolve()
+        self.policy = policy
 
     def _resolve_workspace_path(self, relative_path: str) -> Path:
 
@@ -72,6 +75,8 @@ class WorkspaceService:
         relative_path: str,
         limit: int = 100
     ) -> WorkspaceListing:
+
+        self.policy.require(WorkspacePermission.DIRECTORY_READ)
 
         """List files and directories inside the configured workspace."""
 
@@ -135,6 +140,8 @@ class WorkspaceService:
         max_bytes: int = DEFAULT_MAX_READ_BYTES
     ) -> WorkspaceFileContent:
 
+        self.policy.require(WorkspacePermission.FILE_READ)
+        
         if (
             isinstance(max_bytes, bool)
             or not isinstance(max_bytes, int)
@@ -189,6 +196,8 @@ class WorkspaceService:
         relative_path: str
     ) -> WorkspaceFileMetadata:
         
+        self.policy.require(WorkspacePermission.FILE_METADATA)
+
         file_path = self._resolve_workspace_path(relative_path)
 
         if not file_path.is_file():
@@ -219,6 +228,8 @@ class WorkspaceService:
         case_sensitive: bool = False
     ) -> WorkspaceSearchResult:
         
+        self.policy.require(WorkspacePermission.SEARCH_NAME)
+
         if not isinstance(query, str) or not query.strip():
             raise WorkspaceInvalidSearchQuery()
 
@@ -296,9 +307,11 @@ class WorkspaceService:
     def search_workspace_file_contents(
         self,
         query: str,
-        max_results: int = 100,
+        max_results: int = DEFAULT_MAX_SEARCH_RESULTS,
         case_sensitive: bool = False
     ) -> WorkspaceContentSearchResult:
+
+        self.policy.require(WorkspacePermission.SEARCH_CONTENT)
 
         if not isinstance(query, str) or not query.strip():
             raise WorkspaceInvalidSearchQuery()
@@ -337,7 +350,7 @@ class WorkspaceService:
             followlinks=False,
             onerror=handle_walk_error
         ):
-
+            
             dirnames[:] = sorted(
                 dirname
                 for dirname in dirnames

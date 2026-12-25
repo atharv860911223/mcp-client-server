@@ -14,14 +14,15 @@ from mcp_server.middleware.request_logging import RequestLoggingMiddleware
 from mcp_server.middleware.request_logging import RequestLoggingMiddleware
 from mcp_server.resources.workspace_resources import get_workspace_overview, get_workspace_directory
 from mcp_server.prompts.workspace_prompts import summarize_workspace_directory
+from .lifespan import app_lifespan
 
 mcp = FastMCP(
     name="Developer Workspace Server",
     instructions=(
         "A read-only developer workspace server. "
-        "It can list files and directories within its "
-        "configured workspace."
+        "It can list files and directories within its configured workspace."
     ),
+    lifespan=app_lifespan,
     mask_error_details=True
 )
 

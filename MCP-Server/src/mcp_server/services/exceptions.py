@@ -93,3 +93,12 @@ class WorkspaceInvalidSearchLimit(WorkspaceError):
             f"Search result limit must be between 1 and {maximum}. "
             f"Received: {requested_limit!r}."
         )
+
+class WorkspacePermissionDenied(WorkspaceError):
+
+    def __init__(self, permission: str):
+        self.permission = permission
+
+        super().__init__(
+            f"Access denied. Required permission: {permission}"
+        )
